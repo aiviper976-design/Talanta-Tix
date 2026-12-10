@@ -45,18 +45,6 @@ services:
         sync: false
       - key: DARAJA_TILL_NUMBER
         sync: false
-      - key: PAYHERO_ENABLED
-        value: "true"
-      - key: PAYHERO_BASE_URL
-        value: https://backend.payhero.co.ke
-      - key: PAYHERO_API_USERNAME
-        sync: false
-      - key: PAYHERO_API_PASSWORD
-        sync: false
-      - key: PAYHERO_CHANNEL_ID
-        sync: false
-      - key: PAYHERO_CALLBACK_URL
-        sync: false
       - key: WHATSAPP_ACCESS_TOKEN
         sync: false
       - key: WHATSAPP_GRAPH_VERSION

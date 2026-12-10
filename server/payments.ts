@@ -9,7 +9,6 @@ import {
   normalizePhone,
   type DarajaCallbackResult,
 } from "./lib/daraja";
-import { payHeroPaymentAdapter } from "./lib/payhero";
 import { notifyBuyerTicketEmail, notifyPaymentStatus, notifyPurchaseAttempt } from "./purchaseNotifications";
 import { verifyOrderResumeToken } from "./orderResume";
 
@@ -280,9 +279,7 @@ paymentsRouter.post("/orders/stk-push", async (req, res) => {
       amountKsh: createdOrder.amount,
     }).catch(error => console.warn("[Notifications] Purchase attempt notification failed:", error instanceof Error ? error.message : "unknown error"));
 
-    const result = payHeroPaymentAdapter.isConfigured()
-      ? await payHeroPaymentAdapter.initiate({ phoneNumber: normalizedPhone, amountMinor: safeAmount * 100, currency: "KES", idempotencyKey: createdOrder.orderCode })
-      : await darajaPaymentAdapter.initiate({ phoneNumber: normalizedPhone, amountMinor: safeAmount * 100, currency: "KES", idempotencyKey: createdOrder.orderCode });
+    const result = await darajaPaymentAdapter.initiate({ phoneNumber: normalizedPhone, amountMinor: safeAmount * 100, currency: "KES", idempotencyKey: createdOrder.orderCode });
     if (result.status === "disabled") {
       const failed = await updateOrder(createdOrder.orderCode, { status: "failed", resultDescription: result.message });
       if (failed) notifyStatus(failed, "failed");
@@ -299,8 +296,8 @@ paymentsRouter.post("/orders/stk-push", async (req, res) => {
       const failed = await updateOrder(createdOrder.orderCode, { status: "failed", resultDescription: message });
       if (failed) notifyStatus(failed, "failed", { resultDescription: message });
     }
-    if (message.startsWith("Daraja OAuth") || message.startsWith("Daraja STK Push") || message.startsWith("PayHero STK Push")) return res.status(502).json({ error: message });
-    if (message.includes("payments require") || message.includes("amount must be")) return res.status(400).json({ error: message });
+    if (message.startsWith("Daraja OAuth") || message.startsWith("Daraja STK Push")) return res.status(502).json({ error: message });
+    if (message.includes("Daraja payments require") || message.includes("Daraja amount")) return res.status(400).json({ error: message });
     return res.status(502).json({ error: "We could not start the M-Pesa prompt. Please try again." });
   }
 });
@@ -339,45 +336,6 @@ paymentsRouter.get("/tickets/:ticketToken", async (req, res) => {
     receipt: order.mpesaReceiptNumber,
     paidAt: order.paidAt,
   });
-});
-
-paymentsRouter.post("/payhero/callback", async (req, res) => {
-  try {
-    const callback = req.body?.response;
-    const orderCode = typeof callback?.ExternalReference === "string" ? callback.ExternalReference.trim() : "";
-    const checkoutRequestId = typeof callback?.CheckoutRequestID === "string" ? callback.CheckoutRequestID : "";
-    const located = orderCode ? await findOrder(orderCode) : (checkoutRequestId ? await findOrderByCheckoutRequestId(checkoutRequestId) : undefined);
-    if (!located) return res.json({ status: true });
-
-    const existing = await expireIfNeeded(located);
-    if (existing.status === "expired") return res.json({ status: true });
-    const result = payHeroPaymentAdapter.reconcileCallback(req.body, {
-      providerRequestId: existing.merchantRequestId ?? undefined,
-      amountMinor: existing.amount * 100,
-      currency: "KES",
-      phoneNumber: existing.phone,
-    });
-    if (result.accepted) {
-      const nextStatus = result.status === "paid" ? "paid" : Number(result.resultCode) === 1032 ? "cancelled" : "failed";
-      const updated = await updateOrder(existing.orderCode, {
-        status: nextStatus,
-        paidAt: nextStatus === "paid" ? new Date() : existing.paidAt,
-        resultCode: result.resultCode,
-        resultDescription: result.resultDescription,
-        mpesaReceiptNumber: result.providerTransactionId,
-        merchantRequestId: result.providerRequestId || existing.merchantRequestId,
-        checkoutRequestId: result.checkoutRequestId || existing.checkoutRequestId,
-      });
-      if (updated && existing.status !== nextStatus) notifyStatus(updated, nextStatus, { resultCode: updated.resultCode, resultDescription: updated.resultDescription });
-    } else {
-      notifyStatus(existing, "failed", { resultDescription: result.reason });
-      console.warn("[PayHero] Callback reconciliation rejected", { orderCode: existing.orderCode, reason: result.reason });
-    }
-    return res.json({ status: true });
-  } catch (error) {
-    console.error("[PayHero] Callback error:", error);
-    return res.json({ status: true });
-  }
 });
 
 paymentsRouter.post("/daraja/callback", async (req, res) => {
